@@ -1314,17 +1314,10 @@ async function saveInOut() {
   if (currentView==='inventory') renderInventory();
   else if (currentView==='order') renderOrder();
 
-  // バックグラウンドでGASに送信・正確な値で再描画
+  // バックグラウンドでGASにログ送信のみ（在庫数は暫定値を維持）
   setSyncStatus('syncing', '在庫数を更新中...');
   try {
     await appendLog({ts, id:item.id, code:item.code||'', name:item.name, type, qty, person, note});
-    const result = await gasPost('recordInOut', { id: item.id, type, qty });
-    if (result.ok && result.newStock !== item.stock) {
-      item.stock = result.newStock;
-      saveLocal();
-      if (currentView==='inventory') renderInventory();
-      else if (currentView==='order') renderOrder();
-    }
     setSyncStatus('ok');
     save(item);
   } catch(e) {
