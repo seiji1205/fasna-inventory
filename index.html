@@ -671,9 +671,8 @@ async function retryPendingQueue() {
   }
 }
 
-// ログ追記（入出庫）
+// ログ追記（入出庫）- GAS送信のみ、ローカルlogsへの追加は同期時に行う
 async function appendLog(log) {
-  logs.push(log);
   saveLocal();
   try {
     await gasPost('addLog', log);
