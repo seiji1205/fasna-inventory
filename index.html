@@ -1319,10 +1319,8 @@ async function saveInOut() {
   try {
     await appendLog({ts, id:item.id, code:item.code||'', name:item.name, type, qty, person, note});
     setSyncStatus('ok');
-    save(item);
   } catch(e) {
     setSyncStatus('error', '通信エラー（ローカルで計算）');
-    save(item);
   }
 }
 function renderStocktake() {
