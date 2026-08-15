@@ -518,7 +518,7 @@
     <div class="field-row">
       <div class="field">
         <label>数量</label>
-        <input type="number" id="io-qty" min="1" placeholder="100">
+        <input type="number" id="io-qty" min="1" placeholder="100" inputmode="numeric" pattern="[0-9]*" oninput="this.value=this.value.replace(/[^0-9]/g,'')">
       </div>
       <div class="field">
         <label>担当者名</label>
@@ -1260,13 +1260,19 @@ function showCurrentStock(itemId) {
   }
 }
 async function saveInOut() {
+  // 二重送信防止：ボタンを無効化
+  const btn = document.querySelector('#modal-inout .modal-btn.primary');
+  if (btn) { btn.disabled = true; btn.textContent = '処理中...'; }
+
+  try {
+  try {
   const itemId=parseInt(document.getElementById('io-item').value);
   const type=document.querySelector('input[name="io-type"]:checked').value;
   const qty=parseInt(document.getElementById('io-qty').value);
   const person=document.getElementById('io-person').value.trim();
   const note=document.getElementById('io-note').value.trim();
-  if (!qty||qty<=0) { alert('数量を入力してください'); return; }
-  if (!person) { alert('担当者名を入力してください'); return; }
+  if (!qty||qty<=0) { alert('数量を入力してください'); if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
+  if (!person) { alert('担当者名を入力してください'); if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
   const item=items.find(i=>i.id===itemId); if(!item) return;
 
   // 出庫時：GASから最新在庫数を取得してチェック
@@ -1281,9 +1287,9 @@ async function saveInOut() {
       }
     } catch(e) {}
     if (latestStock <= 0) {
-      if (!confirm(`⚠️ 在庫切れの警告\n\n「${item.code||item.name}」\n現在の在庫数（最新）：${latestStock.toLocaleString()}個\n\n在庫数がマイナスになります。\n本当に続けますか？`)) return;
+      if (!confirm(`⚠️ 在庫切れの警告\n\n「${item.code||item.name}」\n現在の在庫数（最新）：${latestStock.toLocaleString()}個\n\n在庫数がマイナスになります。\n本当に続けますか？`)) { if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
     } else if (qty > latestStock) {
-      if (!confirm(`⚠️ 在庫数不足の警告\n\n「${item.code||item.name}」\n現在の在庫数（最新）：${latestStock.toLocaleString()}個\n出庫しようとしている数：${qty.toLocaleString()}個\n\n在庫数がマイナスになります。\n本当に続けますか？`)) return;
+      if (!confirm(`⚠️ 在庫数不足の警告\n\n「${item.code||item.name}」\n現在の在庫数（最新）：${latestStock.toLocaleString()}個\n出庫しようとしている数：${qty.toLocaleString()}個\n\n在庫数がマイナスになります。\n本当に続けますか？`)) { if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
     }
   }
 
@@ -1291,23 +1297,8 @@ async function saveInOut() {
   const now=new Date();
   const ts=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
 
-  // まずログに記録（都度集計方式：ログが正なので先に書く）
-  await appendLog({ts, id:item.id, code:item.code||'', name:item.name, type, qty, person, note});
-
-  // GAS側でログを集計して最新在庫数を取得
-  try {
-    const result = await gasPost('recordInOut', { id: item.id, type, qty });
-    if (result.ok) {
-      item.stock = result.newStock;
-      setSyncStatus('ok');
-    } else {
-      item.stock += (type==='入庫' ? qty : -qty);
-      setSyncStatus('error', '在庫数取得失敗（ローカルで計算）');
-    }
-  } catch(e) {
-    item.stock += (type==='入庫' ? qty : -qty);
-    setSyncStatus('error', '通信エラー（ローカルで計算）');
-  }
+  // ローカルの在庫数を先に更新して画面を閉じる（暫定表示）
+  item.stock += (type==='入庫' ? qty : -qty);
 
   // 入庫かつ発注済みの場合、未発注に戻すか確認
   if (type==='入庫' && item.ordered) {
@@ -1318,10 +1309,37 @@ async function saveInOut() {
     }
   }
 
+  // モーダルを閉じて画面を更新（暫定値で表示）
   saveLocal();
-  save(item); closeModal('modal-inout');
+  closeModal('modal-inout');
   if (currentView==='inventory') renderInventory();
   else if (currentView==='order') renderOrder();
+
+  // バックグラウンドでGASにログ送信・正確な在庫数を取得
+  try {
+    await appendLog({ts, id:item.id, code:item.code||'', name:item.name, type, qty, person, note});
+    const result = await gasPost('recordInOut', { id: item.id, type, qty });
+    if (result.ok && result.newStock !== item.stock) {
+      // GASの集計値と暫定値が違う場合のみ再描画
+      item.stock = result.newStock;
+      saveLocal();
+      if (currentView==='inventory') renderInventory();
+      else if (currentView==='order') renderOrder();
+    }
+    setSyncStatus('ok');
+    save(item);
+  } catch(e) {
+    // 通信エラーの場合はローカルの暫定値をそのまま使用
+    setSyncStatus('error', '通信エラー（ローカルで計算）');
+    save(item);
+  }
+  } catch(err) {
+    console.error('saveInOut error:', err);
+    setSyncStatus('error', '処理中にエラーが発生しました');
+  } finally {
+    // 処理完了後にボタンを必ず有効化
+    if (btn) { btn.disabled = false; btn.textContent = '記録する'; }
+  }
 }
 function renderStocktake() {
   const tbody = document.getElementById('stocktake-body');
