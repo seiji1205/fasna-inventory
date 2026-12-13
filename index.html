@@ -227,6 +227,10 @@
       <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3"/><rect x="19" y="14" width="2" height="2"/><rect x="14" y="19" width="2" height="2"/><rect x="19" y="19" width="2" height="2"/></svg>
       <span>QRコード</span>
     </button>
+    <button class="nav-item" onclick="openAlertSettings()" title="在庫通知の設定">
+      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      <span>通知設定</span>
+    </button>
   </aside>
 
   <main>
@@ -666,6 +670,72 @@ let pendingQueue = JSON.parse(localStorage.getItem('fasna_pending_v1') || '[]');
 // ===== 担当者リスト（スプレッドシートの「担当者」シートで管理） =====
 let persons = [];
 try { persons = JSON.parse(localStorage.getItem('fasna_persons_v1') || '[]'); } catch(e) { persons = []; }
+// ===== 在庫通知の設定 =====
+function buildHourOptions() {
+  ['al-start','al-end'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el || el.options.length) return;
+    for (let h = 0; h <= 23; h++) el.insertAdjacentHTML('beforeend', `<option value="${h}">${String(h).padStart(2,'0')}:00</option>`);
+  });
+}
+async function openAlertSettings() {
+  buildHourOptions();
+  const msg = document.getElementById('al-msg');
+  msg.style.color = 'var(--muted)'; msg.textContent = '読み込み中...';
+  document.getElementById('modal-alerts').classList.add('active');
+  try {
+    const st = await gasGet('getSettings');
+    if (!st || st.error || st.enabled === undefined) throw new Error(st && st.error || 'no data');
+    document.getElementById('al-enabled').checked = st.enabled !== false;
+    document.getElementById('al-start').value = String(st.startHour);
+    document.getElementById('al-end').value = String(st.endHour);
+    const em = String(st.emails || '').split(',').map(x => x.trim()).filter(Boolean);
+    [1,2,3].forEach(n => { document.getElementById('al-email'+n).value = em[n-1] || ''; });
+    document.getElementById('al-webhook').value = st.webhook || '';
+    msg.textContent = '';
+  } catch(e) {
+    msg.style.color = 'var(--danger)';
+    msg.textContent = '⚠ 設定を読み込めませんでした（GASの更新・再デプロイを確認してください）';
+  }
+}
+function readAlertForm() {
+  return {
+    enabled: document.getElementById('al-enabled').checked,
+    startHour: Number(document.getElementById('al-start').value),
+    endHour: Number(document.getElementById('al-end').value),
+    emails: [1,2,3].map(n => document.getElementById('al-email'+n).value.trim()).filter(Boolean).join(','),
+    webhook: document.getElementById('al-webhook').value.trim(),
+  };
+}
+async function saveAlertSettings() {
+  const d = readAlertForm();
+  const msg = document.getElementById('al-msg');
+  if (d.startHour > d.endHour) { alert('開始時刻は終了時刻より前にしてください'); return false; }
+  if (d.enabled && !d.emails && !d.webhook) { if (!confirm('通知先が未入力です。このまま保存しますか？')) return false; }
+  msg.style.color = 'var(--muted)'; msg.textContent = '保存中...';
+  try {
+    const res = await gasPost('saveSettings', d);
+    if (!res || res.ok !== true) throw new Error((res && res.error) || 'save failed');
+    msg.style.color = 'var(--success)'; msg.textContent = '✅ 保存しました';
+    return true;
+  } catch(e) {
+    msg.style.color = 'var(--danger)'; msg.textContent = '⚠ ' + (e.message && e.message !== 'save failed' ? e.message : '保存できませんでした（GASの更新・再デプロイを確認してください）');
+    return false;
+  }
+}
+async function testAlertFromApp() {
+  const msg = document.getElementById('al-msg');
+  if (!(await saveAlertSettings())) return;          // 今の入力内容を保存してからテスト
+  msg.style.color = 'var(--muted)'; msg.textContent = 'テスト送信中...';
+  try {
+    const res = await gasPost('testAlert', {});
+    if (!res || res.ok !== true) throw new Error((res && res.error) || 'failed');
+    msg.style.color = 'var(--success)'; msg.textContent = '✅ テスト通知を送信しました。届いているか確認してください';
+  } catch(e) {
+    msg.style.color = 'var(--danger)'; msg.textContent = '⚠ ' + (e.message && e.message !== 'failed' ? e.message : 'テスト送信に失敗しました');
+  }
+}
+
 function escHtml(t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
 // 担当者の保存（スプレッドシートへ全件置き換え）
@@ -1765,6 +1835,36 @@ setInterval(() => {
 </script>
 
 <!-- QRコードモーダル -->
+<div class="overlay" id="modal-alerts">
+  <div class="modal" style="width:460px;max-width:94vw">
+    <h2 style="margin-bottom:6px">在庫通知の設定</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px">在庫が最低在庫数を下回った品目を、メール／Google Chatで通知します。同じ品目は1回だけ通知し、在庫が回復するとまた通知対象に戻ります。</p>
+    <label style="display:flex;align-items:center;gap:8px;font-size:16px;margin-bottom:12px"><input type="checkbox" id="al-enabled" style="width:20px;height:20px"> 通知を有効にする</label>
+    <div class="field">
+      <label>チェックする時間帯（1時間ごとに確認）</label>
+      <div style="display:flex;align-items:center;gap:8px">
+        <select id="al-start" class="filter-select"></select> <span>〜</span> <select id="al-end" class="filter-select"></select>
+      </div>
+    </div>
+    <div class="field">
+      <label>通知先メールアドレス（最大3件）</label>
+      <input type="email" id="al-email1" placeholder="メールアドレス 1" style="margin-bottom:6px">
+      <input type="email" id="al-email2" placeholder="メールアドレス 2" style="margin-bottom:6px">
+      <input type="email" id="al-email3" placeholder="メールアドレス 3">
+    </div>
+    <div class="field">
+      <label>Google Chat の Webhook URL（使わない場合は空）</label>
+      <input type="text" id="al-webhook" placeholder="https://chat.googleapis.com/v1/spaces/...">
+    </div>
+    <div id="al-msg" style="font-size:13px;min-height:18px;margin:6px 0;color:var(--muted)"></div>
+    <div class="modal-actions">
+      <button class="modal-btn" onclick="testAlertFromApp()">テスト送信</button>
+      <button class="modal-btn" onclick="closeModal('modal-alerts')">閉じる</button>
+      <button class="modal-btn primary" onclick="saveAlertSettings()">保存する</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-persons">
   <div class="modal" style="width:420px;max-width:94vw">
     <h2 style="margin-bottom:6px">担当者の管理</h2>
