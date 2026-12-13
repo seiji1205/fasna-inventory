@@ -62,6 +62,8 @@
   .stat-value { font-size: 22px; font-weight: 700; color: var(--text); line-height: 1; }
   .stat-value.danger { color: var(--danger); }
   .stat-value.warning { color: var(--warning); }
+  .stat-value.zero { color: var(--success); }
+  .nav-badge.zero { background: var(--border); color: var(--muted); }
   .stat-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
 
   /* ===== TOOLBAR ===== */
@@ -945,6 +947,11 @@ function updateStats() {
   const no = active.filter(i => i.ordered).length;
   document.getElementById('stat-danger').textContent = nd;
   document.getElementById('stat-warning').textContent = nw;
+  // 0件のときは警告色（赤・オレンジ）を外す
+  document.getElementById('stat-danger').classList.toggle('zero', nd === 0);
+  document.getElementById('stat-warning').classList.toggle('zero', nw === 0);
+  document.getElementById('nav-danger').classList.toggle('zero', nd === 0);
+  document.getElementById('nav-order').classList.toggle('zero', no === 0);
   document.getElementById('nav-danger').textContent = nd;
   document.getElementById('nav-order').textContent = no;
 }
