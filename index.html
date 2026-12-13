@@ -231,14 +231,18 @@
       <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
       <span>通知設定</span>
     </button>
+    <button class="nav-item" onclick="document.getElementById('modal-help').classList.add('active')" title="使い方">
+      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span>使い方</span>
+    </button>
   </aside>
 
   <main>
     <!-- 在庫一覧 -->
     <div id="view-inventory">
       <div class="stats">
-        <div class="stat"><div class="stat-label">在庫切れ</div><div class="stat-value danger" id="stat-danger">0</div><div class="stat-sub">要発注</div></div>
-        <div class="stat"><div class="stat-label">在庫切れ間近</div><div class="stat-value warning" id="stat-warning">0</div><div class="stat-sub">要注意</div></div>
+        <div class="stat"><div class="stat-label">要発注</div><div class="stat-value danger" id="stat-danger">0</div><div class="stat-sub">最低在庫数を下回り</div></div>
+        <div class="stat"><div class="stat-label">要発注間近</div><div class="stat-value warning" id="stat-warning">0</div><div class="stat-sub">要注意</div></div>
       </div>
       <div class="section-header">
         <div><span class="section-title">在庫一覧</span><span class="section-count" id="inv-count"></span></div>
@@ -249,7 +253,7 @@
           </div>
           <select class="filter-select" id="filter-status" onchange="renderInventory()">
             <option value="">状態：すべて</option>
-            <option value="danger">在庫切れ</option>
+            <option value="danger">要発注</option>
             <option value="warning">要注意</option>
             <option value="ok">正常</option>
           </select>
@@ -595,8 +599,51 @@ let sortState = { inv: {key:'size', dir:1}, order: {key:'code', dir:1}, stocktak
 let syncStatus = 'idle'; // idle | syncing | ok | error
 
 // ===== GAS通信 =====
+// ===== 管理者パスワード（担当者管理・通知設定の保護） =====
+let adminPw = '', _adminResolve = null;
+function pwParam() { return adminPw ? `&pw=${encodeURIComponent(adminPw)}` : ''; }
+function ensureAdmin() {
+  if (adminPw) return Promise.resolve(true);
+  return new Promise(res => {
+    _adminResolve = res;
+    document.getElementById('adminpw-input').value = '';
+    document.getElementById('adminpw-msg').textContent = '';
+    document.getElementById('modal-adminpw').classList.add('active');
+    setTimeout(() => document.getElementById('adminpw-input').focus(), 50);
+  });
+}
+async function submitAdminPw() {
+  const pw = document.getElementById('adminpw-input').value;
+  const msg = document.getElementById('adminpw-msg');
+  if (!pw) return;
+  msg.style.color = 'var(--muted)'; msg.textContent = '確認中...';
+  adminPw = pw;
+  try {
+    const r = await gasGet('verifyAdmin');
+    if (r && r.ok === true) {
+      document.getElementById('modal-adminpw').classList.remove('active');
+      if (_adminResolve) _adminResolve(true);
+      _adminResolve = null;
+      return;
+    }
+    adminPw = '';
+    msg.style.color = 'var(--danger)';
+    msg.textContent = (r && r.error === 'no password') ? 'GASで管理者パスワードが未設定です' : 'パスワードが違います';
+  } catch(e) {
+    adminPw = '';
+    msg.style.color = 'var(--danger)';
+    msg.textContent = '確認できませんでした（通信、またはGASの更新を確認してください）';
+  }
+}
+function cancelAdminPw() {
+  document.getElementById('modal-adminpw').classList.remove('active');
+  if (_adminResolve) _adminResolve(false);
+  _adminResolve = null;
+}
+function adminFailed(res) { if (res && res.error === 'admin') { adminPw = ''; return true; } return false; }
+
 async function gasGet(action) {
-  const res = await fetch(`${GAS_URL}?action=${action}&token=${GAS_TOKEN}`, {
+  const res = await fetch(`${GAS_URL}?action=${action}&token=${GAS_TOKEN}${pwParam()}`, {
     method: 'GET',
     redirect: 'follow',
   });
@@ -605,7 +652,7 @@ async function gasGet(action) {
 
 async function gasPost(action, data) {
   // GASはPOSTのCORSに問題が起きるためGETで送信
-  const params = `action=${action}&token=${GAS_TOKEN}&data=${encodeURIComponent(JSON.stringify(data))}`;
+  const params = `action=${action}&token=${GAS_TOKEN}${pwParam()}&data=${encodeURIComponent(JSON.stringify(data))}`;
   const res = await fetch(`${GAS_URL}?${params}`, {
     method: 'GET',
     redirect: 'follow',
@@ -679,12 +726,14 @@ function buildHourOptions() {
   });
 }
 async function openAlertSettings() {
+  if (!(await ensureAdmin())) return;
   buildHourOptions();
   const msg = document.getElementById('al-msg');
   msg.style.color = 'var(--muted)'; msg.textContent = '読み込み中...';
   document.getElementById('modal-alerts').classList.add('active');
   try {
     const st = await gasGet('getSettings');
+    if (adminFailed(st)) { document.getElementById('modal-alerts').classList.remove('active'); alert('パスワードが変更されています。もう一度開いてください。'); return; }
     if (!st || st.error || st.enabled === undefined) throw new Error(st && st.error || 'no data');
     document.getElementById('al-enabled').checked = st.enabled !== false;
     document.getElementById('al-start').value = String(st.startHour);
@@ -715,6 +764,7 @@ async function saveAlertSettings() {
   msg.style.color = 'var(--muted)'; msg.textContent = '保存中...';
   try {
     const res = await gasPost('saveSettings', d);
+    if (adminFailed(res)) throw new Error('パスワードが変更されています。開き直してください');
     if (!res || res.ok !== true) throw new Error((res && res.error) || 'save failed');
     msg.style.color = 'var(--success)'; msg.textContent = '✅ 保存しました';
     return true;
@@ -744,6 +794,7 @@ async function savePersonsRemote(newList, oldList) {
   if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = '保存中...'; }
   try {
     const res = await gasPost('savePersons', newList);
+    if (adminFailed(res)) throw new Error('パスワードが変更されています。担当者画面を開き直してください');
     if (!res || res.error || res.ok !== true) throw new Error((res && res.error) || 'save failed');
     persons = newList;
     try { localStorage.setItem('fasna_persons_v1', JSON.stringify(persons)); } catch(e) {}
@@ -754,11 +805,12 @@ async function savePersonsRemote(newList, oldList) {
   } catch(e) {
     persons = oldList;
     renderPersonList();
-    if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = '⚠ 保存できませんでした（通信または GAS の更新を確認してください）'; }
+    if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = '⚠ ' + (e.message && e.message !== 'save failed' && !/^busy$/.test(e.message) ? e.message : '保存できませんでした（通信または GAS の更新を確認してください）'); }
     return false;
   }
 }
 async function openPersons() {
+  if (!(await ensureAdmin())) return;
   document.getElementById('modal-persons').classList.add('active');
   document.getElementById('person-new').value = '';
   document.getElementById('person-msg').textContent = '';
@@ -983,7 +1035,7 @@ function status(item) {
 
 function statusBadge(item) {
   const s = status(item);
-  if (s === 'danger') return '<span class="badge badge-danger">在庫切れ</span>';
+  if (s === 'danger') return '<span class="badge badge-danger">要発注</span>';
   if (s === 'warning') return '<span class="badge badge-warning">要注意</span>';
   return '<span class="badge badge-ok">正常</span>';
 }
@@ -1140,7 +1192,7 @@ function itemRowHTML(item) {
 
 function categoryHeaderHTML(key, label, count, dangerCount, warningCount) {
   const alerts = [];
-  if (dangerCount) alerts.push(`<span style="font-size:11px;font-weight:600;background:var(--danger-light);color:var(--danger);padding:2px 8px;border-radius:999px">${dangerCount}件 在庫切れ</span>`);
+  if (dangerCount) alerts.push(`<span style="font-size:11px;font-weight:600;background:var(--danger-light);color:var(--danger);padding:2px 8px;border-radius:999px">${dangerCount}件 要発注</span>`);
   if (warningCount) alerts.push(`<span style="font-size:11px;font-weight:600;background:var(--warning-light);color:var(--warning);padding:2px 8px;border-radius:999px">${warningCount}件 要注意</span>`);
   const c = CAT_COLORS[key] || CAT_COLORS.other;
   const icon = CAT_ICONS[key] || CAT_ICONS.other;
@@ -1835,6 +1887,46 @@ setInterval(() => {
 </script>
 
 <!-- QRコードモーダル -->
+<div class="overlay" id="modal-adminpw">
+  <div class="modal" style="width:360px;max-width:94vw">
+    <h2 style="margin-bottom:6px">管理者パスワード</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px">担当者の管理・通知設定を開くには、管理者パスワードが必要です。</p>
+    <input type="password" id="adminpw-input" autocomplete="off" placeholder="パスワード" style="width:100%;height:44px;font-size:16px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius);font-family:inherit;margin-bottom:6px" onkeydown="if(event.key==='Enter')submitAdminPw()">
+    <div id="adminpw-msg" style="font-size:13px;min-height:18px;margin-bottom:8px"></div>
+    <div class="modal-actions">
+      <button class="modal-btn" onclick="cancelAdminPw()">キャンセル</button>
+      <button class="modal-btn primary" onclick="submitAdminPw()">確認</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="modal-help">
+  <div class="modal" style="width:560px;max-width:94vw;max-height:88vh;overflow-y:auto">
+    <h2 style="margin-bottom:12px">使い方</h2>
+    <div style="font-size:15px;line-height:1.7">
+      <h3 style="font-size:16px;margin:10px 0 4px">① 入庫・出庫を記録する</h3>
+      <p>上部の「入出庫を入力」を押し、種別（入庫／出庫）、カテゴリー、品目、数量、担当者を選んで「記録する」を押します。記録するとすぐ在庫数に反映されます。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">② 在庫数が合わないとき</h3>
+      <p>入出庫の履歴を直すのではなく、左メニューの「<b>棚卸し</b>」で実際の数を入力し、「在庫数を一括更新」を押します。実施者の選択が必要です。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">③ 状態の見方</h3>
+      <p><b>要発注</b>：在庫数が最低在庫数を下回っています。<br><b>要注意</b>：最低在庫数の1.3倍未満です。<br><b>正常</b>：十分にあります。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">④ 発注管理</h3>
+      <p>発注したら「未発注」を押して「発注済み」にし、入荷予定日・入荷予定数を入力します。入庫を記録するとき、発注済みを未発注に戻すか確認が出ます。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">⑤ 品目の追加・編集・使用停止</h3>
+      <p>追加は右上の「品目追加」、編集は一覧の「編集」です。品目は削除せず、使わなくなったら「使用停止」にします（履歴は残ります）。編集画面では在庫数を変更できません。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">⑥ 在庫通知</h3>
+      <p>在庫が最低在庫数を下回ると、設定した時間帯にメール／Google Chatへ通知されます。通知先や時間帯は「通知設定」で変更します（管理者パスワードが必要です）。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">⑦ 担当者の管理</h3>
+      <p>「担当者」から、担当者の追加・名前の変更・削除ができます（管理者パスワードが必要です）。名前を変えても、過去の履歴は変わりません。</p>
+      <h3 style="font-size:16px;margin:10px 0 4px">⑧ 同期と困ったとき</h3>
+      <p>5分ごとに自動で同期します。すぐ最新にしたいときは「同期」を押してください。上部に赤い「未送信○件」が出たら、通信に失敗した記録があります。タップすると再送します。画面が古いときは、アプリを一度閉じて開き直してください。</p>
+    </div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button class="modal-btn primary" onclick="closeModal('modal-help')">閉じる</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-alerts">
   <div class="modal" style="width:460px;max-width:94vw">
     <h2 style="margin-bottom:6px">在庫通知の設定</h2>
