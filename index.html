@@ -1442,9 +1442,39 @@ async function applyStocktake() {
     }
   }
   saveLocal();
+
+  // 入力欄をクリア
+  updates.forEach(item => {
+    const inp = document.getElementById('st-'+item.id);
+    if (inp) inp.value = '';
+  });
+
+  // スプレッドシートの再集計結果を取得して全画面に反映
+  const expected = {};
+  updates.forEach(item => { expected[String(item.id)] = item.stock; });
+  let mismatch = [];
+  try {
+    const remoteItems = await gasGet('getItems');
+    if (Array.isArray(remoteItems)) {
+      remoteItems.forEach(r => {
+        const local = items.find(i => String(i.id) === String(r.id));
+        if (!local) return;
+        const rs = Number(r.stock)||0;
+        if (expected[String(r.id)] !== undefined && rs !== expected[String(r.id)]) {
+          mismatch.push(`${local.code||''} ${local.name}：期待${expected[String(r.id)]} / 集計${rs}`);
+        }
+        local.stock = rs;
+      });
+      saveLocal();
+    }
+  } catch(e) { /* 取得失敗時は入力値のまま表示 */ }
+
   setSyncStatus('ok', `棚卸し完了（${new Date().toLocaleTimeString('ja-JP')}）`);
-  alert('棚卸しを完了しました。\n在庫数はログから再集計されます。');
   renderStocktake();
+  renderInventory();
+  if (typeof renderOrder === 'function') renderOrder();
+  if (typeof updateStats === 'function') updateStats();
+  alert('棚卸しを完了しました。' + (mismatch.length ? '\n\n※集計結果が入力値と異なる品目があります（GASが最新版か確認してください）：\n' + mismatch.join('\n') : ''));
 }
 
 // ===== ⑦ CSVエクスポート =====
