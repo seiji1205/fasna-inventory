@@ -699,9 +699,11 @@ async function retryPendingQueue() {
   }
 }
 
-// ログ追記（入出庫）- GAS送信のみ、ローカルlogsへの追加は同期時に行う
+// ログ追記（入出庫）- 履歴画面にすぐ出すためローカルにも追加（在庫数はログから計算しないので二重計上にはならない。次回同期でスプレッドシートの内容に置き換わる）
 async function appendLog(log) {
+  logs.push({...log, ts: String(log.ts), qty: Number(log.qty)||0});
   saveLocal();
+  if (typeof currentView !== 'undefined' && currentView === 'log') renderLog();
   try {
     await gasPost('addLog', log);
   } catch(e) {
