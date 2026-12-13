@@ -179,6 +179,10 @@
     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
     <span>入出庫を入力</span>
   </button>
+  <button class="header-btn" onclick="openPersons()" title="担当者の追加・編集・削除">
+    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    <span>担当者</span>
+  </button>
   <button class="header-btn" onclick="openQR()" title="QRコードを表示">
     <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3"/><rect x="19" y="14" width="2" height="2"/><rect x="14" y="19" width="2" height="2"/><rect x="19" y="19" width="2" height="2"/></svg>
     <span>QR</span>
@@ -659,6 +663,84 @@ let pendingQueue = JSON.parse(localStorage.getItem('fasna_pending_v1') || '[]');
 // ===== 担当者リスト（スプレッドシートの「担当者」シートで管理） =====
 let persons = [];
 try { persons = JSON.parse(localStorage.getItem('fasna_persons_v1') || '[]'); } catch(e) { persons = []; }
+function escHtml(t) { return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// 担当者の保存（スプレッドシートへ全件置き換え）
+async function savePersonsRemote(newList, oldList) {
+  const msg = document.getElementById('person-msg');
+  if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = '保存中...'; }
+  try {
+    const res = await gasPost('savePersons', newList);
+    if (!res || res.error || res.ok !== true) throw new Error((res && res.error) || 'save failed');
+    persons = newList;
+    try { localStorage.setItem('fasna_persons_v1', JSON.stringify(persons)); } catch(e) {}
+    fillAllPersonSelects();
+    renderPersonList();
+    if (msg) { msg.style.color = 'var(--success)'; msg.textContent = '✅ 保存しました'; }
+    return true;
+  } catch(e) {
+    persons = oldList;
+    renderPersonList();
+    if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = '⚠ 保存できませんでした（通信または GAS の更新を確認してください）'; }
+    return false;
+  }
+}
+async function openPersons() {
+  document.getElementById('modal-persons').classList.add('active');
+  document.getElementById('person-new').value = '';
+  document.getElementById('person-msg').textContent = '';
+  renderPersonList();
+  try {                                   // 最新のリストを取得してから編集
+    const rp = await gasGet('getPersons');
+    if (Array.isArray(rp)) {
+      persons = rp.map(x => String(x).trim()).filter(Boolean);
+      try { localStorage.setItem('fasna_persons_v1', JSON.stringify(persons)); } catch(e) {}
+      fillAllPersonSelects();
+      renderPersonList();
+    }
+  } catch(e) {}
+}
+function renderPersonList() {
+  const el = document.getElementById('person-list');
+  if (!el) return;
+  if (!persons.length) { el.innerHTML = '<div style="padding:16px;text-align:center;color:var(--muted);font-size:14px">担当者が登録されていません</div>'; return; }
+  el.innerHTML = persons.map((p, i) => `
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border)">
+      <span style="flex:1;font-size:16px">${escHtml(p)}</span>
+      <button class="modal-btn" style="height:34px;padding:0 12px;font-size:14px" onclick="editPerson(${i})">編集</button>
+      <button class="modal-btn" style="height:34px;padding:0 12px;font-size:14px;color:var(--danger)" onclick="deletePerson(${i})">削除</button>
+    </div>`).join('');
+}
+function validPersonName(name, exceptIndex) {
+  if (!name) return '氏名を入力してください';
+  if (persons.some((p, i) => p === name && i !== exceptIndex)) return '同じ名前がすでに登録されています';
+  return '';
+}
+async function addPerson() {
+  const inp = document.getElementById('person-new');
+  const name = inp.value.trim();
+  const err = validPersonName(name, -1);
+  if (err) { alert(err); return; }
+  const old = persons.slice();
+  if (await savePersonsRemote(old.concat([name]), old)) inp.value = '';
+}
+async function editPerson(i) {
+  const old = persons.slice();
+  const cur = old[i];
+  const name = (prompt('新しい氏名を入力してください：', cur) || '').trim();
+  if (!name || name === cur) return;
+  const err = validPersonName(name, i);
+  if (err) { alert(err); return; }
+  if (!confirm(`「${cur}」を「${name}」に変更しますか？\n（過去の履歴の名前は変わりません）`)) return;
+  const nl = old.slice(); nl[i] = name;
+  await savePersonsRemote(nl, old);
+}
+async function deletePerson(i) {
+  const old = persons.slice();
+  if (!confirm(`「${old[i]}」を担当者リストから削除しますか？\n（過去の履歴の名前は残ります）`)) return;
+  await savePersonsRemote(old.filter((_, k) => k !== i), old);
+}
+
 function fillPersonSelect(id) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -666,7 +748,7 @@ function fillPersonSelect(id) {
   let last = '';
   try { last = localStorage.getItem('fasna_last_person') || ''; } catch(e) {}
   const ph = persons.length ? (id === 'st-operator' ? '実施者を選択' : '担当者を選択') : '（担当者リスト未登録）';
-  el.innerHTML = `<option value="">${ph}</option>` + persons.map(p => `<option value="${p}">${p}</option>`).join('');
+  el.innerHTML = `<option value="">${ph}</option>` + persons.map(p => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
   const want = persons.includes(cur) ? cur : (persons.includes(last) ? last : '');
   el.value = want;
 }
@@ -1675,6 +1757,22 @@ setInterval(() => {
 </script>
 
 <!-- QRコードモーダル -->
+<div class="overlay" id="modal-persons">
+  <div class="modal" style="width:420px;max-width:94vw">
+    <h2 style="margin-bottom:6px">担当者の管理</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px">入出庫・品目編集・棚卸しで選べる担当者です。名前を変えても、過去の履歴の名前は変わりません。</p>
+    <div style="display:flex;gap:8px;margin-bottom:12px">
+      <input type="text" id="person-new" maxlength="30" placeholder="追加する氏名" style="flex:1;height:44px;font-size:16px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius);font-family:inherit" onkeydown="if(event.key==='Enter')addPerson()">
+      <button class="modal-btn primary" onclick="addPerson()">追加</button>
+    </div>
+    <div id="person-list" style="max-height:46vh;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius)"></div>
+    <div id="person-msg" style="font-size:13px;min-height:18px;margin:8px 0;color:var(--muted)"></div>
+    <div class="modal-actions">
+      <button class="modal-btn primary" onclick="closeModal('modal-persons')">閉じる</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="modal-qr">
   <div class="modal" style="width:360px;text-align:center">
     <h2 style="margin-bottom:16px">QRコード</h2>
