@@ -743,7 +743,7 @@ async function syncFromSheet() {
     if (Array.isArray(remoteEditLogs)) editLogs = remoteEditLogs.map(l => ({...l, ts: String(l.ts||'')}));
     saveLocal();
     await retryPendingQueue();
-    setSyncStatus('ok', `同期完了（${new Date().toLocaleTimeString('ja-JP')}）`);
+    setSyncStatus('ok', `同期完了（${new Date().toLocaleTimeString('ja-JP')}）` + (logs.length >= 10000 ? `　⚠ 入出庫ログが${logs.length}件です。ログ整理を行ってください` : ''));
     renderInventory();
     updateStats();
   } catch(e) {
