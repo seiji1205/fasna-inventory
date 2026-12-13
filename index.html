@@ -395,7 +395,8 @@
     <div id="view-stocktake" style="display:none">
       <div class="section-header">
         <div><span class="section-title">棚卸し</span><span class="section-count">実在庫数を入力して更新してください</span></div>
-        <div style="display:flex;gap:10px;">
+        <div style="display:flex;gap:10px;align-items:center;">
+          <select class="filter-select" id="st-operator" title="棚卸し実施者"></select>
           <button class="btn" onclick="exportCSV()">
             <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             CSVエクスポート
@@ -483,7 +484,7 @@
     </div>
     <div class="field">
       <label>操作者名</label>
-      <input type="text" id="f-operator" placeholder="氏名">
+      <select id="f-operator"></select>
     </div>
     <div class="modal-actions">
       <button class="modal-btn" onclick="closeModal('modal-item')">キャンセル</button>
@@ -528,7 +529,7 @@
       </div>
       <div class="field">
         <label>担当者名</label>
-        <input type="text" id="io-person" placeholder="氏名">
+        <select id="io-person"></select>
       </div>
     </div>
     <div class="field">
@@ -655,6 +656,25 @@ async function save(changedItem) {
 
 // 未送信キュー
 let pendingQueue = JSON.parse(localStorage.getItem('fasna_pending_v1') || '[]');
+// ===== 担当者リスト（スプレッドシートの「担当者」シートで管理） =====
+let persons = [];
+try { persons = JSON.parse(localStorage.getItem('fasna_persons_v1') || '[]'); } catch(e) { persons = []; }
+function fillPersonSelect(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const cur = el.value;
+  let last = '';
+  try { last = localStorage.getItem('fasna_last_person') || ''; } catch(e) {}
+  const ph = persons.length ? (id === 'st-operator' ? '実施者を選択' : '担当者を選択') : '（担当者リスト未登録）';
+  el.innerHTML = `<option value="">${ph}</option>` + persons.map(p => `<option value="${p}">${p}</option>`).join('');
+  const want = persons.includes(cur) ? cur : (persons.includes(last) ? last : '');
+  el.value = want;
+}
+function fillAllPersonSelects() { ['io-person','f-operator','st-operator'].forEach(fillPersonSelect); }
+function rememberPerson(p) { try { localStorage.setItem('fasna_last_person', p); } catch(e) {} }
+setTimeout(fillAllPersonSelects, 0);
+window.addEventListener('DOMContentLoaded', fillAllPersonSelects);
+
 function savePending() {
   try { localStorage.setItem('fasna_pending_v1', JSON.stringify(pendingQueue)); } catch(e) {}
   updatePendingBadge();
@@ -767,6 +787,14 @@ async function syncFromSheet() {
     }
     if (Array.isArray(remoteLogs)) logs = remoteLogs.map(l => ({...l, ts: String(l.ts||''), qty: Number(l.qty)||0}));
     if (Array.isArray(remoteEditLogs)) editLogs = remoteEditLogs.map(l => ({...l, ts: String(l.ts||'')}));
+    try {
+      const rp = await gasGet('getPersons');
+      if (Array.isArray(rp)) {
+        persons = rp.map(x => String(x).trim()).filter(Boolean);
+        try { localStorage.setItem('fasna_persons_v1', JSON.stringify(persons)); } catch(e) {}
+        fillAllPersonSelects();
+      }
+    } catch(e) { /* 取得失敗時はキャッシュを使用 */ }
     saveLocal();
     await retryPendingQueue();
     setSyncStatus('ok', `同期完了（${new Date().toLocaleTimeString('ja-JP')}）` + (logs.length >= 10000 ? `　⚠ 入出庫ログが${logs.length}件です。ログ整理を行ってください` : ''));
@@ -1150,6 +1178,7 @@ function openAddItem() {
   editingId = null;
   document.getElementById('modal-item-title').textContent = '品目を追加';
   setStockFieldLocked(false);
+  fillPersonSelect('f-operator');
   ['f-code','f-name','f-maker','f-min','f-stock','f-size','f-hole','f-note'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('modal-item').classList.add('active');
 }
@@ -1158,6 +1187,7 @@ function openEditItem(id) {
   editingId = id;
   document.getElementById('modal-item-title').textContent = '品目を編集';
   setStockFieldLocked(true);
+  fillPersonSelect('f-operator');
   document.getElementById('f-code').value = item.code||'';
   document.getElementById('f-name').value = item.name;
   document.getElementById('f-maker').value = item.maker;
@@ -1182,6 +1212,7 @@ async function saveItem() {
   const tensile = document.getElementById('f-tensile').value.trim();
   const itemNote = document.getElementById('f-note').value.trim();
   const operator = document.getElementById('f-operator').value.trim();
+  if (operator) rememberPerson(operator);
   if (!name) { alert('品名を入力してください'); return; }
   if (!confirm(editingId ? '内容を更新しますか？' : 'この品目を追加しますか？')) return;
   if (editingId) {
@@ -1278,6 +1309,7 @@ async function openInOut() {
   document.getElementById('io-cat').value = '';
   filterIOItems();
   ['io-qty','io-person','io-note'].forEach(id=>document.getElementById(id).value='');
+  fillPersonSelect('io-person');
   document.querySelector('input[name="io-type"][value="入庫"]').checked=true;
   document.getElementById('modal-inout').classList.add('active');
   // GASから最新在庫数を取得してローカルを更新
@@ -1320,10 +1352,11 @@ async function saveInOut() {
   const type   = document.querySelector('input[name="io-type"]:checked').value;
   const qty    = parseInt(document.getElementById('io-qty').value);
   const person = document.getElementById('io-person').value.trim();
+  if (person) rememberPerson(person);
   const note   = document.getElementById('io-note').value.trim();
 
   if (!qty||qty<=0) { alert('数量を入力してください'); if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
-  if (!person)      { alert('担当者名を入力してください'); if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
+  if (!person)      { alert(persons.length ? '担当者を選択してください' : '担当者リストが未登録です。スプレッドシートの「担当者」シートに氏名を登録してください'); if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
   const item = items.find(i=>i.id===itemId);
   if (!item) { if (btn) { btn.disabled=false; btn.textContent='記録する'; } return; }
 
@@ -1451,6 +1484,9 @@ async function applyStocktake() {
     return inp && inp.value !== '' && !isNaN(parseInt(inp.value));
   });
   if (!updates.length) { alert('実在庫数が入力されていません。'); return; }
+  const operator = document.getElementById('st-operator').value.trim();
+  if (!operator) { alert(persons.length ? '棚卸しの実施者を選択してください（棚卸し画面の右上）' : '担当者リストが未登録です。スプレッドシートの「担当者」シートに氏名を登録してください'); return; }
+  rememberPerson(operator);
 
   // 棚卸し前にGASから最新在庫数を取得
   setSyncStatus('syncing', '最新在庫数を確認中...');
@@ -1475,7 +1511,7 @@ async function applyStocktake() {
 
   const now = new Date();
   const ts = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')} ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-  const operator = prompt('棚卸し実施者名を入力してください：') || '棚卸し';
+  
 
   // 棚卸し調整を入出庫ログに記録
   for (const item of updates) {
