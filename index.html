@@ -184,6 +184,7 @@
     <span>QR</span>
   </button>
   <span id="sync-status" style="font-size:13px;color:var(--muted);white-space:nowrap">☁️ 未同期</span>
+  <button id="pending-badge" onclick="manualRetryPending()" style="display:none;font-size:13px;font-weight:700;color:#fff;background:var(--danger);border:none;border-radius:12px;padding:4px 10px;cursor:pointer;white-space:nowrap"></button>
   <button class="header-btn" onclick="syncFromSheet()" title="スプレッドシートと同期">
     <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
     <span>同期</span>
@@ -452,8 +453,9 @@
       </div>
     </div>
     <div class="field">
-      <label>初期在庫数</label>
+      <label id="f-stock-label">初期在庫数</label>
       <input type="number" id="f-stock" min="0" placeholder="0">
+      <div id="f-stock-note" style="display:none;font-size:13px;color:var(--muted);margin-top:4px">在庫数は変更できません。入出庫の入力、または棚卸しで変更してください。</div>
     </div>
     <div class="field-row">
       <div class="field">
@@ -653,7 +655,29 @@ async function save(changedItem) {
 
 // 未送信キュー
 let pendingQueue = JSON.parse(localStorage.getItem('fasna_pending_v1') || '[]');
-function savePending() { try { localStorage.setItem('fasna_pending_v1', JSON.stringify(pendingQueue)); } catch(e) {} }
+function savePending() {
+  try { localStorage.setItem('fasna_pending_v1', JSON.stringify(pendingQueue)); } catch(e) {}
+  updatePendingBadge();
+}
+function updatePendingBadge() {
+  const el = document.getElementById('pending-badge');
+  if (!el) return;
+  if (pendingQueue.length > 0) {
+    el.textContent = `⚠ 未送信 ${pendingQueue.length}件（タップで再送）`;
+    el.style.display = '';
+  } else {
+    el.style.display = 'none';
+  }
+}
+async function manualRetryPending() {
+  const el = document.getElementById('pending-badge');
+  if (el) el.textContent = '再送中...';
+  await retryPendingQueue();
+  updatePendingBadge();
+  if (pendingQueue.length > 0) alert(`${pendingQueue.length}件がまだ送信できていません。\nネットワーク接続を確認して、もう一度お試しください。`);
+}
+setTimeout(updatePendingBadge, 0);
+window.addEventListener('DOMContentLoaded', updatePendingBadge);
 
 // ④ キューの再送（起動時・同期時に実行）
 async function retryPendingQueue() {
@@ -1112,9 +1136,18 @@ function switchView(view, btn) {
   if (view==='editlog') renderEditLog();
 }
 
+function setStockFieldLocked(locked) {
+  const inp = document.getElementById('f-stock');
+  inp.disabled = locked;
+  inp.style.background = locked ? 'var(--bg, #f1f3f6)' : '';
+  document.getElementById('f-stock-label').textContent = locked ? '現在の在庫数（変更不可）' : '初期在庫数';
+  document.getElementById('f-stock-note').style.display = locked ? '' : 'none';
+}
+
 function openAddItem() {
   editingId = null;
   document.getElementById('modal-item-title').textContent = '品目を追加';
+  setStockFieldLocked(false);
   ['f-code','f-name','f-maker','f-min','f-stock','f-size','f-hole','f-note'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('modal-item').classList.add('active');
 }
@@ -1122,6 +1155,7 @@ function openEditItem(id) {
   const item = items.find(i=>i.id===id); if(!item) return;
   editingId = id;
   document.getElementById('modal-item-title').textContent = '品目を編集';
+  setStockFieldLocked(true);
   document.getElementById('f-code').value = item.code||'';
   document.getElementById('f-name').value = item.name;
   document.getElementById('f-maker').value = item.maker;
