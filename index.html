@@ -179,14 +179,6 @@
     <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
     <span>入出庫を入力</span>
   </button>
-  <button class="header-btn" onclick="openPersons()" title="担当者の追加・編集・削除">
-    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    <span>担当者</span>
-  </button>
-  <button class="header-btn" onclick="openQR()" title="QRコードを表示">
-    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3"/><rect x="19" y="14" width="2" height="2"/><rect x="14" y="19" width="2" height="2"/><rect x="19" y="19" width="2" height="2"/></svg>
-    <span>QR</span>
-  </button>
   <span id="sync-status" style="font-size:13px;color:var(--muted);white-space:nowrap">☁️ 未同期</span>
   <button id="pending-badge" onclick="manualRetryPending()" style="display:none;font-size:13px;font-weight:700;color:#fff;background:var(--danger);border:none;border-radius:12px;padding:4px 10px;cursor:pointer;white-space:nowrap"></button>
   <button class="header-btn" onclick="syncFromSheet()" title="スプレッドシートと同期">
@@ -223,6 +215,15 @@
     <button class="nav-item" onclick="switchView('editlog', this)">
       <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
       <span>変更履歴</span>
+    </button>
+    <div class="nav-label" style="margin-top:14px">ツール</div>
+    <button class="nav-item" onclick="openPersons()" title="担当者の追加・編集・削除">
+      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>担当者</span>
+    </button>
+    <button class="nav-item" onclick="openQR()" title="QRコードを表示">
+      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3"/><rect x="19" y="14" width="2" height="2"/><rect x="14" y="19" width="2" height="2"/><rect x="19" y="19" width="2" height="2"/></svg>
+      <span>QRコード</span>
     </button>
   </aside>
 
@@ -1300,16 +1301,16 @@ async function saveItem() {
   if (editingId) {
     const old = items.find(i=>i.id===editingId);
     const changes = [];
-    if (old.code !== code) changes.push(`品番：${old.code||'—'}→${code||'—'}`);
-    if (old.name !== name) changes.push(`品名：${old.name}→${name}`);
-    if (old.maker !== maker) changes.push(`メーカー：${old.maker}→${maker}`);
-    if (old.minStock !== minStock) changes.push(`最低在庫数：${old.minStock}→${minStock}`);
-    if (old.stock !== stock) changes.push(`在庫数：${old.stock}→${stock}`);
-    if ((old.size||'') !== size) changes.push(`サイズ(mm)：${old.size||'—'}→${size||'—'}`);
-    if ((old.hole||'') !== hole) changes.push(`板金側下穴径(mm) +0.08 -0：${old.hole||'—'}→${hole||'—'}`);
-    if ((old.thickness||'') !== thickness) changes.push(`使用可能最小板厚(mm)：${old.thickness||'—'}→${thickness||'—'}`);
-    if ((old.tensile||'') !== tensile) changes.push(`取付穴中心と板端の最小距離(mm)：${old.tensile||'—'}→${tensile||'—'}`);
-    if ((old.itemNote||'') !== itemNote) changes.push(`備考：${old.itemNote||'—'}→${itemNote||'—'}`);
+    if (String(old.code||'') !== String(code||'')) changes.push(`品番：${old.code||'—'}→${code||'—'}`);
+    if (String(old.name||'') !== String(name||'')) changes.push(`品名：${old.name}→${name}`);
+    if (String(old.maker||'') !== String(maker||'')) changes.push(`メーカー：${old.maker}→${maker}`);
+    if (Number(old.minStock||0) !== Number(minStock||0)) changes.push(`最低在庫数：${old.minStock}→${minStock}`);
+    if (Number(old.stock||0) !== Number(stock||0)) changes.push(`在庫数：${old.stock}→${stock}`);
+    if (String(old.size||'') !== String(size||'')) changes.push(`サイズ(mm)：${old.size||'—'}→${size||'—'}`);
+    if (String(old.hole||'') !== String(hole||'')) changes.push(`板金側下穴径(mm) +0.08 -0：${old.hole||'—'}→${hole||'—'}`);
+    if (String(old.thickness||'') !== String(thickness||'')) changes.push(`使用可能最小板厚(mm)：${old.thickness||'—'}→${thickness||'—'}`);
+    if (String(old.tensile||'') !== String(tensile||'')) changes.push(`取付穴中心と板端の最小距離(mm)：${old.tensile||'—'}→${tensile||'—'}`);
+    if (String(old.itemNote||'') !== String(itemNote||'')) changes.push(`備考：${old.itemNote||'—'}→${itemNote||'—'}`);
     old.code=code; old.name=name; old.maker=maker; old.minStock=minStock; old.stock=stock;
     old.size=size; old.hole=hole; old.thickness=thickness; old.tensile=tensile; old.itemNote=itemNote;
     appendEditLog('品目編集', old, changes.length ? changes.join(' / ') : '変更なし', operator);
@@ -1699,7 +1700,7 @@ function renderEditLog() {
     <td><span class="badge ${typeColor[l.type]||'badge-ok'}">${l.type}</span></td>
     <td style="font-weight:600;font-size:14px;color:var(--muted)">${l.code||'—'}</td>
     <td style="font-size:14px">${l.name}</td>
-    <td style="font-size:13px;color:var(--muted)">${l.detail}</td>
+    <td style="font-size:13px;color:var(--muted);min-width:180px;max-width:300px;white-space:normal;word-break:break-all">${l.detail}</td>
     <td style="font-size:14px">${l.operator||'—'}</td>
   </tr>`).join('');
 }
